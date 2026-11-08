@@ -8,44 +8,143 @@ Ingestar las exportaciones XML de la plataforma ITACA de la Conselleria de Educa
 
 El objetivo es disponer de un flujo reproducible desde los datos originales hasta los indicadores académicos, preservando la privacidad de la información del alumnado.
 
-**Estado actual:** repositorio inicializado y servicio MongoDB definido con Docker Compose. Los scripts de ingesta, las transformaciones y el dashboard están pendientes de implementación.
+**Estado actual:** ingesta XML implementada para las cuatro tablas del paso 3 de la práctica P1: `alumnos`, `cursos`, `contenidos` y `calificaciones`. Los JSON locales de los cinco cursos disponibles (2021-22 a 2025-26) están en `data/raw/`, con el NIA sustituido por un hash. Quedan pendientes las capturas de entrega y la comprobación de claves y relaciones del paso 5. La carga en MongoDB, las transformaciones y el dashboard corresponden a bloques posteriores.
 
 ## Arquitectura
 
 ```mermaid
 graph LR
     A["Exportación XML ITACA"] --> B["Ingesta batch"]
-    B --> C["MongoDB"]
+    B --> R["JSON raw seudonimizados"]
+    R --> C["MongoDB"]
     C --> D["ETL con Spark (batch)"]
     D --> E["Dashboard Power BI"]
 ```
 
-*Arquitectura prevista. Actualmente solo está configurado el servicio MongoDB; el diagrama se actualizará al completar cada bloque.*
+*La exportación XML y la generación de JSON raw están implementadas. MongoDB está configurado; su carga y el resto del pipeline siguen pendientes.*
 
 ## Fuentes de datos
 
 | Fuente | URL / origen | Formato | Frecuencia de actualización | Licencia / condiciones de uso | Última ingesta |
 | --- | --- | --- | --- | --- | --- |
-| ITACA | Fichero exportado desde la plataforma educativa | XML | Manual, según la exportación facilitada para la práctica | Datos educativos de acceso restringido; utilizar únicamente con autorización y sin publicar información personal | Pendiente |
+| ITACA | Exportaciones facilitadas para la práctica, originalmente en `Analisis_Academico/2021-22` a `2025-26`, trasladadas a `data/exportaciones/` | XML con atributos; originales con el año en la cabecera y fusionados con `Anyo` en cada registro | Exportación manual; se espera una actualización por evaluación y cierre del curso, no una sincronización en tiempo real | Datos educativos de acceso restringido; utilizar únicamente con autorización y sin publicar información personal | JSON locales comprobados el 2026-11-08 |
 
-Los XML originales y cualquier dato identificativo del alumnado no deben publicarse en el repositorio. La anonimización y la selección de campos se concretarán antes de la ingesta.
+### Acceso y campos por tabla
+
+Cada una de las cuatro tablas se obtiene mediante exportación XML de ITACA, sin API ni credenciales en el script. Para esta práctica se han fusionado los cinco años en un XML por tabla, situado directamente en `data/exportaciones/`. Se conservan las subcarpetas por año como originales, pero el script no las recorre. La frecuencia esperada de todas las tablas es la indicada arriba: depende de la exportación manual que facilite el centro.
+
+En los XML originales, **`Anyo` procede del atributo `curso` de la cabecera `<centro>`**, no del atributo `curso` del registro ni del nombre de la carpeta. Al fusionar los archivos, ese año se añadió como atributo `Anyo` a cada registro para conservar su procedencia (`2021`, …, `2025`). El parser lee ese atributo y, si no existe, utiliza el año de la cabecera de un XML de un solo curso.
+
+| Tabla / exportación | Campos seleccionados, además de `Anyo` |
+| --- | --- |
+| `alumnos.xml` | `NIA`, `sexo`, `nacionalidad`, `provincia`, `municipio`, `ensenanza`, `curso`, `grupo`, `turno`, `linea`, `modalidad`, `repite`, `estado_matricula`, `tipo_matricula`, `fecha_matricula`, `fecha_ingreso_centro` |
+| `cursos.xml` | `codigo`, `nombre_cas`, `nombre_val`, `abreviatura`, `ensenanza`, `padre` |
+| `contenidos.xml` | `codigo`, `nombre_cas`, `nombre_val`, `ensenanza`, `curso` |
+| `calificaciones.xml` | `evaluacion`, `alumno`, `ensenanza`, `curso`, `contenido`, `bloque_contenido`, `nota_numerica`, `tipo_nota` |
+
+También se dispone de `grupos.xml`, pero no se procesa ni genera un JSON de grupos en la versión actual.
+
+Los XML de alumnos también contienen nombres, apellidos, documentos, teléfonos, correos y otros identificadores: **no se copian al JSON**. El parser utiliza una lista explícita de campos permitidos (`CAMPOS`). Los XML y JSON quedan fuera de Git. La correspondencia entre NIA y hash solo existe en una caché en memoria, que se vacía al terminar la ingesta.
 
 ## Estructura del repositorio
 
 | Carpeta / archivo | Contenido y estado |
 | --- | --- |
-| `ingesta/` | Carpeta local reservada para los scripts de lectura de XML; pendiente de implementación |
+| `ingesta/ingesta_itaca_xml.py` | Lectura XML, selección de campos, hash del NIA, validación básica y escritura JSON; comentado en español |
 | `etl/` | Carpeta local reservada para las transformaciones con Spark y el modelo de datos |
 | `dashboard/` | Carpeta local reservada para el informe de Power BI |
-| `data/raw/` | Datos originales; actualmente contiene un `.gitkeep` versionado |
+| `data/exportaciones/` | XML fusionados y subcarpetas con originales por año, excluidos de Git |
+| `data/raw/` | Cuatro JSON de salida; solo `.gitkeep` está versionado |
 | `data/staged/` | Datos intermedios; actualmente contiene un `.gitkeep` versionado |
 | `data/curated/` | Datos preparados para análisis; actualmente contiene un `.gitkeep` versionado |
 | `docker-compose.yml` | Servicio MongoDB 7, volumen persistente y red de desarrollo |
 | `.env.example` | Plantilla de configuración, actualmente vacía |
-| `.gitignore` | Exclusión actual del archivo local `.env` |
+| `.gitignore` | Excluye exportaciones, resultados, secretos y entornos/cachés Python |
 | `README.md` | Descripción, despliegue y bitácora del proyecto |
 
-**Nota:** Git no registra carpetas vacías. Por ello, `ingesta/`, `etl/` y `dashboard/` pueden existir localmente sin aparecer en un clon del repositorio hasta que incorporen contenido o un `.gitkeep`.
+**Nota:** Git no registra carpetas vacías. `etl/` y `dashboard/` pueden existir localmente sin aparecer en un clon del repositorio hasta que incorporen contenido o un `.gitkeep`.
+
+## Ejecutar la práctica P1 · Ingesta XML
+
+Referencia: [Bloque 1 · Práctica P1](https://luisgarciabonifaz.github.io/BigData/bloque-01-ingesta-batch/07-practica-p1-itaca/).
+
+### Preparar el entorno y los datos
+
+Requiere **Python 3.10 o posterior**. Se utiliza `xml.etree.ElementTree` y el resto de la biblioteca estándar: no es necesario instalar pandas, arrancar Docker ni configurar credenciales para esta práctica.
+
+```bash
+cd Proyecto1
+python3 -m venv .venv
+source .venv/bin/activate
+# Windows: .venv\Scripts\activate
+```
+
+Colocar los cuatro XML fusionados y autorizados en esta estructura (no se incluyen en el repositorio):
+
+```text
+data/exportaciones/
+├── alumnos.xml
+├── cursos.xml
+├── contenidos.xml
+├── calificaciones.xml
+├── grupos.xml       # Disponible, pero no utilizado por el script
+├── 2021-22/         # Originales conservados; el script no los recorre
+└── ...              # Resto de carpetas originales hasta 2025-26
+```
+
+Cada archivo mantiene la estructura `<centro><tabla>...</tabla></centro>`. Los registros son elementos con atributos, por ejemplo `<curso Anyo="2025" codigo="..." ... />` dentro de `<cursos>`. No se debe asignar un único año de cabecera a todos los registros de un archivo fusionado.
+
+### Ingestar y verificar
+
+```bash
+python ingesta/ingesta_itaca_xml.py
+```
+
+El script calcula las rutas desde su propia ubicación, por lo que no depende del directorio de la terminal. No tiene opciones `--entrada`, `--salida` ni `--estricto`.
+
+Se generan cuatro archivos JSON UTF-8:
+
+```text
+data/raw/
+├── alumnos_AAAA-MM-DD.json
+├── cursos_AAAA-MM-DD.json
+├── contenidos_AAAA-MM-DD.json
+└── calificaciones_AAAA-MM-DD.json
+```
+
+Cada JSON contiene una lista de registros de los cinco años. La fecha del nombre es la de ejecución; `Anyo` es el año académico del registro. Repetir la ejecución el mismo día sustituye los archivos de esa fecha, no añade filas.
+
+### Cómo funciona el script
+
+1. **`TABLAS`, `NODOS` y `CAMPOS`:** indican qué archivos leer, qué elementos XML representan sus filas y qué atributos conservar.
+2. **`parsear_xml()`:** abre un XML con `ElementTree`, busca el contenedor de la tabla y convierte sus registros en diccionarios de Python. Conserva `Anyo` y sustituye el identificador del alumno por su hash.
+3. **`anonimizar_nia()`:** calcula SHA-256 y conserva los primeros 10 caracteres hexadecimales, como propone el ejercicio. `lru_cache` reutiliza el resultado para un mismo NIA en tablas y años distintos.
+4. **`guardar()`:** convierte la lista de diccionarios en JSON con tildes legibles y sangría. Primero escribe un archivo temporal y después sustituye el archivo final: si la escritura falla, no se pierde el JSON anterior de esa tabla.
+5. **`main()`:** lee y valida las cuatro tablas antes de guardar, gestiona los errores y vacía la caché al terminar. La sustitución es segura por archivo, pero no es una transacción de las cuatro tablas.
+
+### Buenas prácticas y límites de la validación
+
+- Logs con fecha, nivel y recuentos, sin mostrar NIA originales ni filas personales.
+- Manejo de errores de acceso a archivos, XML mal formado y estructura incorrecta.
+- Comprobación de raíz `<centro>`, contenedor no vacío, elementos esperados y presencia de los campos seleccionados.
+- `Anyo` y el identificador del alumno no pueden estar vacíos. Otros campos pueden estar vacíos en origen; no se convierten notas, fechas ni códigos.
+- Códigos de salida: **`0`** si termina correctamente y **`1`** si falla la lectura, validación o escritura.
+
+El script **no comprueba duplicados, claves compuestas, relaciones entre tablas ni colisiones del hash**. Tampoco genera un informe de validación. Que termine correctamente significa que la ingesta se ha completado, no que los datos estén depurados.
+
+### Verificación y entrega de la práctica
+
+El paso 5 pide revisar los resultados; no exige tests automatizados. Antes de entregar:
+
+- [x] Comprobar que existen los cuatro JSON y conservan los cinco años.
+- [x] Comprobar que `alumnos.NIA` y `calificaciones.alumno` contienen el hash esperado del identificador original, no el NIA en claro.
+- [ ] Revisar que no se han conservado otros identificadores personales no permitidos.
+- [ ] Comprobar las claves compuestas y las relaciones del paso 5, teniendo en cuenta el año y los nombres reales de los campos: `alumno` referencia `NIA`, `contenido` referencia `codigo` de contenidos y `curso` referencia `codigo` de cursos. Revisar también `grupo` con el XML de grupos si se utiliza esa relación. Documentar las incidencias que aparezcan.
+- [ ] Añadir una captura del script en ejecución, mostrando los logs y el resultado.
+- [ ] Añadir una captura de los cuatro JSON generados en `data/raw/`, sin mostrar datos personales.
+- [ ] Versionar el script, el README y las capturas en Git; mantener XML y JSON excluidos.
+
+Las capturas están pendientes. Cuando se hagan, se pueden guardar en `docs/evidencias/` y enlazar desde este README. No se incluyen enlaces a evidencias inexistentes.
 
 ## Cómo desplegar el entorno
 
@@ -90,10 +189,21 @@ docker compose down
 
 ### Bloque 1 · Ingesta batch
 
-- **Objetivo:** leer las exportaciones XML y cargar los documentos necesarios en MongoDB.
-- **Pasos realizados:** pendiente de implementación.
-- **Problemas encontrados y solución:** pendientes de registrar durante la ingesta.
-- **Resultado:** pendiente; se documentarán el fichero de origen, la fecha de carga y el número de documentos insertados.
+- **Objetivo:** práctica P1, leer exportaciones ITACA y guardar tablas JSON raw sin identificadores directos. No se carga todavía MongoDB.
+- **Pasos realizados:** traslado de los 25 XML originales a carpetas por año; fusión en un XML por tabla conservando `Anyo`; adaptación del parser a atributos XML; selección de los campos del paso 3; hash consistente del NIA; escritura JSON UTF-8 y manejo de errores. El script incluye comentarios en español para explicar su funcionamiento.
+- **Decisión sobre el enunciado:** el objetivo y la rúbrica hablan de cinco tablas (`Alumnos`, `Modulos`, `Calificaciones`, `Grupos`, `Horas`), mientras que el paso 3 enumera cuatro (`alumnos`, `cursos`, `contenidos`, `calificaciones`) y el paso 5 vuelve a mezclar nombres. Se siguen los campos concretos del paso 3 y los XML disponibles. `grupos.xml` se conserva como origen, pero no se ingesta. No se inventan tablas `horas` ni `modulos`.
+- **Privacidad:** SHA-256 del NIA, truncado a 10 caracteres hexadecimales, con caché compartida en memoria entre tablas y años. `alumnos.NIA` y `calificaciones.alumno` reciben el mismo token. No se publican XML, JSON ni correspondencias.
+- **Problemas encontrados y solución:** los datos están en atributos, no en etiquetas hijas, por lo que se usa `nodo.get()` en lugar de `findtext()`. El año estaba en la cabecera de cada original: se añadió como `Anyo` en cada registro fusionado para no perderlo. Los nombres y demás campos no seleccionados no se exportan.
+- **Resultado comprobado (2026-11-08):** cuatro JSON locales con los recuentos indicados abajo y el hash esperado en los identificadores de alumnos y calificaciones. La comprobación de relaciones y las capturas siguen pendientes. No se incluyen tests automatizados como parte de la entrega.
+
+| Curso / `Anyo` | Alumnos | Cursos | Contenidos | Calificaciones |
+| --- | ---: | ---: | ---: | ---: |
+| 2021-22 / 2021 | 1.341 | 70 | 265 | 18.906 |
+| 2022-23 / 2022 | 1.411 | 71 | 278 | 20.324 |
+| 2023-24 / 2023 | 1.445 | 68 | 260 | 19.130 |
+| 2024-25 / 2024 | 1.465 | 94 | 372 | 22.510 |
+| 2025-26 / 2025 | 1.531 | 110 | 513 | 25.944 |
+| **Total** | **7.193** | **413** | **1.688** | **106.814** |
 
 ### Siguientes bloques · ETL y visualización
 
@@ -107,8 +217,12 @@ docker compose down
 | Decisión | Alternativa considerada | Motivo |
 | --- | --- | --- |
 | MongoDB 7 en Docker | Instalación nativa de MongoDB | Facilita reproducir el entorno y aislar las dependencias |
-| Transformar el XML a documentos para MongoDB | Cargar directamente el XML en una base relacional | Permite representar estructuras jerárquicas mediante documentos BSON; la conversión se implementará en la ingesta |
+| XML → JSON raw → MongoDB | Cargar directamente el XML en una base relacional | La ingesta se puede verificar y reprocesar sin depender de MongoDB |
 | Ingesta batch | Captura en streaming | El origen disponible consiste en exportaciones XML puntuales |
+| Biblioteca estándar (`ElementTree`) | `pandas.read_xml` | Control explícito de atributos, cabeceras y campos; ninguna dependencia adicional |
+| Hash compartido y selección explícita de campos | Sustituir únicamente el NIA de alumnos | Mantiene los cruces con calificaciones y evita conservar otros identificadores directos |
+| Validación básica de estructura antes de escribir | Guardar sin comprobar atributos ni año | Evita generar JSON incompletos; no sustituye la revisión de relaciones del paso 5 |
+| Un XML fusionado por tabla, con `Anyo` por registro | Leer las subcarpetas de cada año durante la ingesta | Mantiene las rutas sencillas del ejercicio sin perder la procedencia temporal |
 | Spark y Power BI como destino previsto | Un único script con informes estáticos | Separa la transformación de datos de la exploración visual |
 
 ## Incidencias resueltas
@@ -117,5 +231,7 @@ docker compose down
 | --- | --- |
 | Faltaba la sección de estructura del repositorio señalada en la revisión | Se documentan los archivos y carpetas, distinguiendo los elementos versionados de las carpetas locales vacías |
 | Los directorios de datos vacíos no aparecían en Git | Ya existen archivos `.gitkeep` en `data/raw/`, `data/staged/` y `data/curated/` |
+| Exportaciones y resultados podían entrar en Git | `.gitignore` excluye datos locales, XML, ZIP, secretos, entornos Python y cachés, preservando los `.gitkeep` |
+| Enunciado con nombres de tablas contradictorios | Se documenta el criterio adoptado y se conservan los nombres reales de las exportaciones |
 
-**Pendiente de la revisión:** ampliar `.gitignore` para cubrir datos, credenciales, entornos Python y notebooks, y versionar las carpetas de código cuando tengan contenido. La actualización de este README no modifica esos archivos ni incorpora datos al repositorio.
+**Límite de privacidad:** el hash determinista sin secreto es una **seudonimización**, no una anonimización irreversible: un NIA de dominio reducido podría recuperarse por diccionario. Los datos geográficos y las fechas retenidas también pueden facilitar reidentificación. Por ello, incluso los JSON raw se tratan como restringidos y no se publican. Para uso real fuera de la práctica, valorar HMAC con clave secreta y minimización adicional de campos.
