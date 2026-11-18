@@ -8,7 +8,7 @@ Ingestar las exportaciones XML de la plataforma ITACA de la Conselleria de Educa
 
 El objetivo es disponer de un flujo reproducible desde los datos originales hasta los indicadores académicos, preservando la privacidad de la información del alumnado.
 
-**Estado actual:** ingesta XML implementada para las cuatro tablas del paso 3 de la práctica P1: `alumnos`, `cursos`, `contenidos` y `calificaciones`. Los JSON locales de los cinco cursos disponibles (2021-22 a 2025-26) están en `data/raw/`, con el NIA sustituido por un hash. Quedan pendientes las capturas de entrega y la comprobación de claves y relaciones del paso 5. La carga en MongoDB, las transformaciones y el dashboard corresponden a bloques posteriores.
+**Estado actual:** ingesta XML implementada para las cuatro tablas del paso 3 de la práctica P1: `alumnos`, `cursos`, `contenidos` y `calificaciones`. Los JSON locales de los cinco cursos disponibles (2021-22 a 2025-26) están en `data/raw/`, con el NIA sustituido por un hash. Las capturas entregadas y las comprobaciones de privacidad y relaciones se recogen en el Bloque 1; quedan incidencias de integridad por resolver. La carga en MongoDB, las transformaciones y el dashboard corresponden a bloques posteriores.
 
 ## Arquitectura
 
@@ -57,6 +57,7 @@ Los XML de alumnos también contienen nombres, apellidos, documentos, teléfonos
 | `data/raw/` | Cuatro JSON de salida; solo `.gitkeep` está versionado |
 | `data/staged/` | Datos intermedios; actualmente contiene un `.gitkeep` versionado |
 | `data/curated/` | Datos preparados para análisis; actualmente contiene un `.gitkeep` versionado |
+| `docs/evidencias/` | Capturas de la práctica ya entregadas en Moodle, enlazadas en la bitácora |
 | `docker-compose.yml` | Servicio MongoDB 7, volumen persistente y red de desarrollo |
 | `.env.example` | Plantilla de configuración, actualmente vacía |
 | `.gitignore` | Excluye exportaciones, resultados, secretos y entornos/cachés Python |
@@ -138,13 +139,13 @@ El paso 5 pide revisar los resultados; no exige tests automatizados. Antes de en
 
 - [x] Comprobar que existen los cuatro JSON y conservan los cinco años.
 - [x] Comprobar que `alumnos.NIA` y `calificaciones.alumno` contienen el hash esperado del identificador original, no el NIA en claro.
-- [ ] Revisar que no se han conservado otros identificadores personales no permitidos.
-- [ ] Comprobar las claves compuestas y las relaciones del paso 5, teniendo en cuenta el año y los nombres reales de los campos: `alumno` referencia `NIA`, `contenido` referencia `codigo` de contenidos y `curso` referencia `codigo` de cursos. Revisar también `grupo` con el XML de grupos si se utiliza esa relación. Documentar las incidencias que aparezcan.
-- [ ] Añadir una captura del script en ejecución, mostrando los logs y el resultado.
-- [ ] Añadir una captura de los cuatro JSON generados en `data/raw/`, sin mostrar datos personales.
+- [x] Revisar que no se han conservado otros identificadores personales no permitidos.
+- [x] Comprobar las claves de alumnos, cursos y contenidos y las referencias de calificaciones a esas tablas, teniendo en cuenta `Anyo`. Incidencias documentadas en el Bloque 1; `grupos` queda fuera de esta ingesta.
+- [x] Añadir una captura del script en ejecución, mostrando los logs y el resultado.
+- [x] Añadir una captura de los cuatro JSON generados en `data/raw/`, sin mostrar identificadores directos (visibles en el explorador de la captura de ejecución).
 - [ ] Versionar el script, el README y las capturas en Git; mantener XML y JSON excluidos.
 
-Las capturas están pendientes. Cuando se hagan, se pueden guardar en `docs/evidencias/` y enlazar desde este README. No se incluyen enlaces a evidencias inexistentes.
+Las capturas ya entregadas en Moodle se han copiado a `docs/evidencias/` y se enlazan en la bitácora del Bloque 1.
 
 ## Cómo desplegar el entorno
 
@@ -194,7 +195,10 @@ docker compose down
 - **Decisión sobre el enunciado:** el objetivo y la rúbrica hablan de cinco tablas (`Alumnos`, `Modulos`, `Calificaciones`, `Grupos`, `Horas`), mientras que el paso 3 enumera cuatro (`alumnos`, `cursos`, `contenidos`, `calificaciones`) y el paso 5 vuelve a mezclar nombres. Se siguen los campos concretos del paso 3 y los XML disponibles. `grupos.xml` se conserva como origen, pero no se ingesta. No se inventan tablas `horas` ni `modulos`.
 - **Privacidad:** SHA-256 del NIA, truncado a 10 caracteres hexadecimales, con caché compartida en memoria entre tablas y años. `alumnos.NIA` y `calificaciones.alumno` reciben el mismo token. No se publican XML, JSON ni correspondencias.
 - **Problemas encontrados y solución:** los datos están en atributos, no en etiquetas hijas, por lo que se usa `nodo.get()` en lugar de `findtext()`. El año estaba en la cabecera de cada original: se añadió como `Anyo` en cada registro fusionado para no perderlo. Los nombres y demás campos no seleccionados no se exportan.
-- **Resultado comprobado (2026-11-08):** cuatro JSON locales con los recuentos indicados abajo y el hash esperado en los identificadores de alumnos y calificaciones. La comprobación de relaciones y las capturas siguen pendientes. No se incluyen tests automatizados como parte de la entrega.
+- **Resultado comprobado (JSON del 2026-11-08):** cuatro JSON locales con los recuentos indicados abajo y el hash esperado en los identificadores de alumnos y calificaciones. No se incluyen tests automatizados como parte de la entrega.
+- **Validación de claves y relaciones:** sin duplicados en cursos por `(Anyo, codigo)` ni en contenidos por `(Anyo, codigo, ensenanza, curso)`. En alumnos hay **123 filas adicionales con `(Anyo, NIA)` repetido**: no se puede asumir que ese par sea único sin revisar las matrículas. Hay **188 calificaciones** cuyo `(Anyo, alumno)` no existe como `(Anyo, NIA)` en alumnos; todas las referencias `(Anyo, contenido)` y `(Anyo, curso)` existen en contenidos y cursos, respectivamente. Queda resolver las incidencias antes de dar por válida la integridad referencial.
+- **Comprobación de privacidad:** todas las filas de los cuatro JSON contienen exactamente los campos permitidos en `CAMPOS`; no se exportan nombres, apellidos, documentos, teléfonos, correos, SIP ni expediente. La búsqueda de los NIA originales del XML de alumnos como tokens en los cuatro JSON devuelve **0 coincidencias**. Esto no elimina el riesgo de reidentificación por los campos retenidos.
+- **Capturas entregadas:** [ejecución y cuatro JSON generados](docs/evidencias/ingesta.png), [alumnos](docs/evidencias/alumnos.png), [contenidos](docs/evidencias/contenidos.png) y [cursos](docs/evidencias/cursos.png). El archivo entregado como [calificaciones](docs/evidencias/calificaciones.png) repite la vista de alumnos; no constituye una captura del contenido de calificaciones.
 
 | Curso / `Anyo` | Alumnos | Cursos | Contenidos | Calificaciones |
 | --- | ---: | ---: | ---: | ---: |
