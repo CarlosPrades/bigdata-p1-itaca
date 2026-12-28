@@ -23,3 +23,6 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .ipynb_checkpoints/
+
+# Apache Iceberg - catálogo SQLite local y archivos auxiliares
+lakehouse/catalogo.db*
